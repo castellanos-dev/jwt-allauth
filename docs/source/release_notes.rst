@@ -4,7 +4,7 @@ Release Notes
 Version 1.5.2
 -------------
 
-Unreleased
+Released: December 26, 2026
 
 - Existing clients retain the 1.5.1 request and response formats. No model
   migration is required. The MFA extra now declares ``cryptography`` directly.
