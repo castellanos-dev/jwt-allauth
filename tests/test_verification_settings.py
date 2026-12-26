@@ -43,6 +43,11 @@ class VerificationMethodResolutionTests(SimpleTestCase):
     def test_absent_setting_means_no_verification(self):
         self.assertEqual(resolve(), ('none', []))
 
+    def test_allauth_alone_keeps_legacy_policy_and_warns_about_omission(self):
+        method, caught = resolve(ACCOUNT_EMAIL_VERIFICATION='mandatory')
+        self.assertEqual(method, 'none')
+        self.assertIn('EMAIL_VERIFICATION is absent', caught[0])
+
     def test_booleans_keep_their_meaning(self):
         self.assertEqual(resolve(EMAIL_VERIFICATION=True), ('mandatory', []))
         self.assertEqual(resolve(EMAIL_VERIFICATION=False), ('none', []))

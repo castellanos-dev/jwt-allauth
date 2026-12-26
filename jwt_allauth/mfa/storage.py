@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-import logging
+import re
 from datetime import timedelta
 from typing import NamedTuple, Optional
 
@@ -26,8 +26,6 @@ from jwt_allauth.constants import (
 from jwt_allauth.tokens.models import GenericTokenModel
 from jwt_allauth.utils import lock_user
 
-logger = logging.getLogger(__name__)
-
 
 def get_challenge_max_attempts() -> int:
     """Failed attempts tolerated on a single login challenge. ``0`` disables the limit."""
@@ -44,45 +42,20 @@ def get_lockout_seconds() -> int:
     return int(getattr(settings, "JWT_ALLAUTH_MFA_LOCKOUT_SECONDS", MFA_LOCKOUT_SECONDS))
 
 
-def _allauth_encrypt(text: str) -> str:
-    try:
-        from allauth.mfa.adapter import get_adapter
-    except Exception:
-        return text
-    try:
-        return get_adapter().encrypt(text)
-    except Exception:
-        return text
-
-
-def _allauth_decrypt(text: str) -> str:
-    try:
-        from allauth.mfa.adapter import get_adapter
-    except Exception:
-        return text
-    try:
-        return get_adapter().decrypt(text)
-    except Exception:
-        return text
-
-
 def _encrypt_secret(plaintext: str) -> str:
-    """Encrypt a TOTP secret for storage."""
-    signed = signing.dumps(plaintext, key=settings.SECRET_KEY, salt=MFA_SALT)
-    return _allauth_encrypt(signed)
+    # Keep the signed inner value for existing custom adapters and rolling upgrades.
+    from allauth.mfa.adapter import get_adapter
+    return get_adapter().encrypt(signing.dumps(plaintext, salt=MFA_SALT))
 
 
 def _decrypt_secret(stored: str) -> str:
-    """Decrypt a TOTP secret, falling back to plaintext for backward compatibility."""
-    stored = _allauth_decrypt(stored)
+    from allauth.mfa.adapter import get_adapter
+    stored = get_adapter().decrypt(stored)
     try:
-        return signing.loads(stored, key=settings.SECRET_KEY, salt=MFA_SALT)
-    except Exception:
-        # Backward compatibility: pre-encryption secrets are stored as plaintext.
-        logger.debug("Failed to decrypt TOTP secret; assuming legacy plaintext value.")
-        if stored.startswith("gAAAAA"):
-            return ""
-        return stored
+        return signing.loads(stored, salt=MFA_SALT)
+    except signing.BadSignature:
+        # Only the historical base32 format may be unsigned.
+        return stored if re.fullmatch(r'[A-Z2-7]+=*', stored) else ''
 
 
 def _is_expired(created) -> bool:
@@ -136,14 +109,18 @@ def delete_setup_challenge(setup_challenge_id: str) -> None:
     ).delete()
 
 
+@transaction.atomic
 def store_setup_secret(user_id: int, secret: str) -> None:
+    stored = _encrypt_secret(secret)
+    if len(stored) > GenericTokenModel._meta.get_field('token').max_length:
+        raise ValueError('MFA adapter output exceeds the setup token field length.')
     GenericTokenModel.objects.filter(
         user_id=user_id,
         purpose=MFA_PURPOSE_SETUP_SECRET,
     ).delete()
     GenericTokenModel.objects.create(
         user_id=user_id,
-        token=_encrypt_secret(secret),
+        token=stored,
         purpose=MFA_PURPOSE_SETUP_SECRET,
     )
 

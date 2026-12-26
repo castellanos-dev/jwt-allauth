@@ -58,6 +58,19 @@ def enforce_csrf(request) -> None:
     if not csrf_enforced():
         return
 
+    _check_csrf(request)
+
+
+def refresh_csrf_enabled() -> bool:
+    return getattr(settings, 'JWT_ALLAUTH_REFRESH_TOKEN_CSRF', False)
+
+
+def enforce_refresh_csrf(request) -> None:
+    if refresh_csrf_enabled():
+        _check_csrf(request)
+
+
+def _check_csrf(request):
     check = _CSRFCheck(lambda _request: None)
     check.process_request(request)
     reason = check.process_view(request, None, (), {})

@@ -546,7 +546,7 @@ def refresh_token_as_cookie() -> bool:
     return bool(getattr(settings, "JWT_ALLAUTH_REFRESH_TOKEN_AS_COOKIE", True))
 
 
-def set_refresh_token_cookie(response, refresh_token, cookie_settings: Optional[Dict[str, Any]] = None):
+def set_refresh_token_cookie(response, refresh_token, cookie_settings: Optional[Dict[str, Any]] = None, *, request=None):
     """
     Attach a refresh token to a response as the session cookie.
 
@@ -556,6 +556,7 @@ def set_refresh_token_cookie(response, refresh_token, cookie_settings: Optional[
     Args:
         response (HttpResponse): Response the cookie is attached to.
         refresh_token: Refresh token, or anything that renders as one.
+        request: Current request for opt-in CSRF cookie delivery.
         cookie_settings (dict): Overrides for the defaults resolved from settings.
 
     Returns:
@@ -572,6 +573,11 @@ def set_refresh_token_cookie(response, refresh_token, cookie_settings: Optional[
     }
     if cookie_settings:
         defaults.update(cookie_settings)
+    from django.middleware.csrf import get_token
+    from jwt_allauth.csrf import refresh_csrf_enabled
+
+    if request is not None and refresh_csrf_enabled():
+        get_token(request)
     response.set_cookie(**defaults)
     return response
 
@@ -582,6 +588,7 @@ def build_token_response(
     extra_data: Optional[Dict[str, Any]] = None,
     http_status: int = status.HTTP_200_OK,
     cookie_settings: Optional[Dict[str, Any]] = None,
+    *, request=None,
 ) -> Response:
     """
     Build a standardized token response with optional refresh token as cookie.
@@ -594,6 +601,7 @@ def build_token_response(
         access_token: Optional access token string. If not provided, will be extracted from refresh_token
         extra_data: Optional dictionary of additional data to include in response
         http_status: HTTP status code for the response (default: 200 OK)
+        request: Current request for opt-in CSRF cookie delivery.
         cookie_settings: Optional dictionary with custom cookie settings. Keys can include:
                         - 'key': Cookie name (default: REFRESH_TOKEN_COOKIE)
                         - 'httponly': Whether cookie is HTTP only (default: True)
@@ -654,6 +662,6 @@ def build_token_response(
 
     # Set cookie if configured
     if use_cookie:
-        set_refresh_token_cookie(response, refresh_token, cookie_settings)
+        set_refresh_token_cookie(response, refresh_token, cookie_settings, request=request)
 
     return response

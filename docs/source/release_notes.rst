@@ -1,6 +1,28 @@
 Release Notes
 =============
 
+Version 1.5.2
+-------------
+
+Unreleased
+
+- Existing clients retain the 1.5.1 request and response formats. No model
+  migration is required. The MFA extra now declares ``cryptography`` directly.
+- The built-in MFA adapter encrypts new secrets and refuses to store a
+  plaintext replacement if encryption fails. Older records remain readable.
+  **Before a rolling deployment** see :doc:`mfa_totp` for mixed workers,
+  rollback, key rotation and the optional ``jwt_allauth_encrypt_mfa`` command.
+- Cookie refresh CSRF protection and per-operation quotas are opt-in. See
+  :doc:`configuration.settings_py` before enabling either.
+- Run ``python manage.py check --deploy`` to review refresh protection, login
+  rates, JWT session checks, MFA writes and conflicting e-mail settings.
+  As in 1.5.1, declaring only ``ACCOUNT_EMAIL_VERIFICATION`` leaves verification
+  off. Use ``EMAIL_VERIFICATION = 'mandatory'`` to require confirmation.
+- The release workflow tests the built wheel before publication. CI checks
+  resolved dependencies and runs session concurrency tests on PostgreSQL.
+  The minimum dependency matrix is for compatibility testing only. Deploy
+  maintained, patched dependencies and audit your application's lock file.
+
 Version 1.5.1
 -------------
 
@@ -268,6 +290,8 @@ Released: April 1, 2026
 
 Security
 ~~~~~~~~
+
+- **Historical correction (1.5.2)**: In 1.5.1 the default adapter only signed temporary setup secrets and stored active secrets in plaintext. See :doc:`mfa_totp` for the current format.
 
 - **Encrypted TOTP setup secrets**: TOTP secrets generated during MFA setup are now encrypted at rest using Fernet symmetric encryption (derived from ``SECRET_KEY``) before being stored in the database. Previously, secrets were stored in plaintext in ``GenericTokenModel``. This change is fully backward compatible — any in-flight plaintext secrets from a prior version are automatically detected and handled during read.
 

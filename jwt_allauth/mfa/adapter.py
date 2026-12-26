@@ -96,3 +96,14 @@ class JWTAllAuthMFAAdapter(DefaultMFAAdapter):
         if not issuer:
             issuer = self._get_site_name()
         return issuer
+
+    def encrypt(self, text: str) -> str:
+        """Old workers can only read legacy values during a staged rollout."""
+        if not getattr(settings, 'JWT_ALLAUTH_MFA_ENCRYPT_NEW_SECRETS', True):
+            return text
+        from jwt_allauth.mfa.encryption import encrypt
+        return encrypt(text)
+
+    def decrypt(self, encrypted_text: str) -> str:
+        from jwt_allauth.mfa.encryption import decrypt
+        return decrypt(encrypted_text)

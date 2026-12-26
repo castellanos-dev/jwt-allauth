@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from django.contrib.auth import get_user_model
+from django.db import transaction
 from django.utils.translation import gettext_lazy as _
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
@@ -73,6 +74,7 @@ class MFASetupView(ExtraThrottlesMixin, APIView):
     until ``/mfa/activate/`` confirms a code from it.
     """
     permission_classes = [IsAuthenticatedOrHasMFASetupChallenge]
+    jwt_allauth_scope = 'mfa_setup'
     extra_throttle_classes = (AnonRateThrottle, UserRateThrottle)
 
     def post(self, request: Request) -> Response:
@@ -126,9 +128,11 @@ class MFAActivateView(ExtraThrottlesMixin, APIView):
     """
     permission_classes = [IsAuthenticatedOrHasMFASetupChallenge]
     serializer_class = MFAActivateSerializer
+    jwt_allauth_scope = 'mfa_activate'
     extra_throttle_classes = (AnonRateThrottle, UserRateThrottle)
 
     @get_user_agent
+    @transaction.atomic
     def post(self, request: Request) -> Response:
         if get_mfa_totp_mode() == MFA_TOTP_DISABLED:
             return Response(
@@ -208,6 +212,7 @@ class MFAActivateView(ExtraThrottlesMixin, APIView):
             # Use build_token_response to respect cookie configuration
             return build_token_response(
                 refresh_token=refresh,
+                request=request,
                 extra_data={"success": True, "recovery_codes": recovery_codes},
                 http_status=status.HTTP_200_OK
             )
@@ -286,6 +291,7 @@ class MFAVerifyView(ExtraThrottlesMixin, APIView):
     like ``/login/`` does: access token in the body, refresh token as a cookie.
     """
     serializer_class = MFAVerifySerializer
+    jwt_allauth_scope = 'mfa_verify'
     extra_throttle_classes = (AnonRateThrottle,)
 
     @get_user_agent
@@ -333,7 +339,7 @@ class MFAVerifyView(ExtraThrottlesMixin, APIView):
         clear_failed_login_attempts(user.id)
 
         refresh = RefreshToken.for_user(user, request)
-        return build_token_response(refresh)
+        return build_token_response(refresh, request=request)
 
 
 class MFAVerifyRecoveryView(ExtraThrottlesMixin, APIView):
@@ -344,6 +350,7 @@ class MFAVerifyRecoveryView(ExtraThrottlesMixin, APIView):
     is spent by the request that uses it.
     """
     serializer_class = MFAVerifyRecoverySerializer
+    jwt_allauth_scope = 'mfa_verify'
     extra_throttle_classes = (AnonRateThrottle,)
 
     @get_user_agent
@@ -391,4 +398,4 @@ class MFAVerifyRecoveryView(ExtraThrottlesMixin, APIView):
         clear_failed_login_attempts(user.id)
 
         refresh = RefreshToken.for_user(user, request)
-        return build_token_response(refresh)
+        return build_token_response(refresh, request=request)

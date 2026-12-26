@@ -85,6 +85,7 @@ class PasswordResetView(ExtraThrottlesMixin, GenericAPIView):
     """
     serializer_class = PasswordResetSerializer
     permission_classes = (AllowAny,)
+    jwt_allauth_scope = 'password_reset'
     extra_throttle_classes = (AnonRateThrottle,)
 
     @get_user_agent
@@ -237,6 +238,7 @@ class ResetPasswordView(CapabilityCookieViewMixin, ExtraThrottlesMixin, GenericA
     """
     serializer_class = SetPasswordSerializer
     permission_classes = (ResetPasswordPermission,)
+    jwt_allauth_scope = 'reset_password'
     extra_throttle_classes = (UserRateThrottle,)
 
     @sensitive_post_parameters_m
@@ -263,6 +265,7 @@ class ResetPasswordView(CapabilityCookieViewMixin, ExtraThrottlesMixin, GenericA
         refresh_token = RefreshToken.for_user(request.user)
         return build_token_response(
             refresh_token,
+            request=request,
             extra_data={"detail": _("Password reset.")}
         )
 
@@ -276,6 +279,7 @@ class SetPasswordView(CapabilityCookieViewMixin, ExtraThrottlesMixin, GenericAPI
     """
     serializer_class = SetPasswordSerializer
     permission_classes = (SetPasswordPermission,)
+    jwt_allauth_scope = 'set_password'
     extra_throttle_classes = (UserRateThrottle,)
 
     @sensitive_post_parameters_m
@@ -326,5 +330,6 @@ class SetPasswordView(CapabilityCookieViewMixin, ExtraThrottlesMixin, GenericAPI
         refresh_token = RefreshToken.for_user(request.user)
         return build_token_response(
             refresh_token,
+            request=request,
             extra_data={"detail": _("Password set.")}
         )

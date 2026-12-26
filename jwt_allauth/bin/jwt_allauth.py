@@ -295,6 +295,11 @@ CACHES = {
 # list of provider ids to allow it only for the providers you trust.
 # JWT_ALLAUTH_SOCIAL_EMAIL_LINKING = True
 
+# Optional security controls. Prepare cookie clients to send X-CSRFToken before enabling.
+# JWT_ALLAUTH_REFRESH_TOKEN_CSRF = True
+# JWT_ALLAUTH_THROTTLE_RATES = {'login': '10/min', 'registration': '5/min'}
+# JWT_ALLAUTH_ACCESS_TOKEN_SESSION_CHECK = True
+
 # User invitations
 # An admin creates the account and the invitee sets their own password. This adds the
 # endpoints and leaves the public sign-up alone; use
