@@ -532,8 +532,10 @@ From 1.5.2 the built-in adapter encrypts new pending TOTP secrets, active
 TOTP secrets and recovery seeds using Fernet with a separate key derived
 from Django's ``SECRET_KEY`` via HKDF. Keep the key stable across workers
 and outside database backups. Losing the key can lock users out. Existing
-plaintext and signed setup records remain readable. A custom MFA adapter
-controls its own format and must handle its own migration.
+plaintext and signed setup records remain readable. Subclasses that
+inherit both storage methods also use this format. Adapters overriding
+either method must handle their own migration. Unreadable encrypted data
+returns HTTP 503 on the MFA endpoints. Check the configured keys before retrying.
 
 For a rolling deployment set ``JWT_ALLAUTH_MFA_ENCRYPT_NEW_SECRETS = False``
 **before** starting the first 1.5.2 worker. Remove the setting once all

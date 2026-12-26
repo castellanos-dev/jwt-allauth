@@ -40,6 +40,7 @@ from jwt_allauth.mfa.storage import (
     delete_setup_secret,
     get_login_challenge_user,
     load_setup_secret,
+    lock_setup_user,
     login_lockout_remaining,
     record_failed_login_attempt,
     store_setup_secret,
@@ -104,7 +105,8 @@ class MFASetupView(ExtraThrottlesMixin, APIView):
         secret = generate_totp_secret()
 
         # Store secret using MFA storage backend
-        store_setup_secret(user.id, secret)
+        challenge = request.data.get('setup_challenge_id') if hasattr(request, 'mfa_setup_user') else None
+        store_setup_secret(user.pk, secret, setup_challenge_id=challenge)
 
         # Build provisioning URI and QR code using django-allauth's adapter
         adapter = get_adapter()
@@ -156,6 +158,8 @@ class MFAActivateView(ExtraThrottlesMixin, APIView):
                 status=status.HTTP_401_UNAUTHORIZED,
             )
 
+        setup_challenge_id = serializer.validated_data.get("setup_challenge_id")
+        lock_setup_user(user.pk, setup_challenge_id)
         # Retrieve secret from MFA storage backend
         secret = load_setup_secret(user.id)
         if not secret:
@@ -177,7 +181,6 @@ class MFAActivateView(ExtraThrottlesMixin, APIView):
         recovery_codes = recovery.get_unused_codes()
 
         # Clean up setup_challenge if provided
-        setup_challenge_id = serializer.validated_data.get("setup_challenge_id")
         is_bootstrap = bool(setup_challenge_id)
         if setup_challenge_id:
             delete_setup_challenge(setup_challenge_id)

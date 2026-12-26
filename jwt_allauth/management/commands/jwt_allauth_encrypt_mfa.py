@@ -3,7 +3,8 @@
 from django.apps import apps
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
-from django.db import transaction
+from django.db import router, transaction
+from django.utils.module_loading import import_string
 
 
 class Command(BaseCommand):
@@ -15,7 +16,10 @@ class Command(BaseCommand):
     def handle(self, *args, **options):
         if not apps.is_installed('allauth.mfa'):
             raise CommandError('Install and enable allauth.mfa first.')
-        if settings.MFA_ADAPTER != 'jwt_allauth.mfa.adapter.JWTAllAuthMFAAdapter':
+        from jwt_allauth.mfa.adapter import JWTAllAuthMFAAdapter
+        adapter = import_string(settings.MFA_ADAPTER)
+        if (getattr(adapter, 'encrypt', None) is not JWTAllAuthMFAAdapter.encrypt
+                or getattr(adapter, 'decrypt', None) is not JWTAllAuthMFAAdapter.decrypt):
             raise CommandError('Custom MFA adapters manage their own storage format.')
         if not getattr(settings, 'JWT_ALLAUTH_MFA_ENCRYPT_NEW_SECRETS', True):
             raise CommandError('Finish the rolling upgrade and enable encrypted writes first.')
@@ -23,7 +27,8 @@ class Command(BaseCommand):
         from allauth.mfa.models import Authenticator
         from cryptography.fernet import InvalidToken
 
-        records = Authenticator.objects.filter(
+        alias = router.db_for_write(Authenticator)
+        records = Authenticator.objects.using(alias).filter(
             type__in=[Authenticator.Type.TOTP, Authenticator.Type.RECOVERY_CODES],
         )
         count = 0
@@ -31,36 +36,42 @@ class Command(BaseCommand):
         last = None
         while True:
             page = records if last is None else records.filter(pk__gt=last)
-            ids = list(page.order_by('pk').values_list('pk', flat=True)[:500])
-            if not ids:
+            batch = list(page.order_by('pk').only('pk', 'data')[:500])
+            if not batch:
                 break
-            for pk in ids:
+            for row in batch:
                 try:
-                    count += self._process(records, pk, options['apply'])
+                    if options['apply']:
+                        count += self._update(records, row.pk)
+                    else:
+                        count += self._rewrapped(row.data) != row.data
                 except InvalidToken:
                     raise CommandError('Unreadable MFA data. Check SECRET_KEY_FALLBACKS before retrying.') from None
-            last = ids[-1]
+            last = batch[-1].pk
         action = 'updated' if options['apply'] else 'would be updated'
         self.stdout.write(f'{count} MFA record(s) {action}.')
 
+    def _update(self, records, pk):
+        # Re-read under lock to retain the current recovery-code consumption mask.
+        with transaction.atomic(using=records.db):
+            row = records.select_for_update().filter(pk=pk).first()
+            if row is None:
+                return 0
+            data = self._rewrapped(row.data)
+            if data == row.data:
+                return 0
+            row.data = data
+            row.save(using=records.db, update_fields=['data'])
+            return 1
+
     @staticmethod
-    @transaction.atomic
-    def _process(records, pk, apply):
+    def _rewrapped(original):
         from jwt_allauth.mfa.encryption import rewrap
 
-        # Read under lock to retain the current recovery-code consumption mask.
-        row = (records.select_for_update() if apply else records).filter(pk=pk).first()
-        if row is None:
-            return 0
-        data = row.data.copy()
+        data = original.copy()
         for field in ('secret', 'seed'):
             if field in data:
                 data[field] = rewrap(data[field])
         if data.get('migrated_codes') is not None:
             data['migrated_codes'] = [rewrap(value) for value in data['migrated_codes']]
-        if data == row.data:
-            return 0
-        if apply:
-            row.data = data
-            row.save(update_fields=['data'])
-        return 1
+        return data

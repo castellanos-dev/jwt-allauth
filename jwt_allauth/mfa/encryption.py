@@ -7,10 +7,12 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from django.conf import settings
 from django.utils.encoding import force_bytes
+from django.views.decorators.debug import sensitive_variables
 
 PREFIX = 'ja1:'
 
 
+@sensitive_variables()
 def _cipher(key):
     # Separate MFA storage from JWT signing, Django signing and other uses of SECRET_KEY.
     derived = HKDF(algorithm=hashes.SHA256(), length=32, salt=None,
@@ -18,18 +20,22 @@ def _cipher(key):
     return Fernet(urlsafe_b64encode(derived))
 
 
+@sensitive_variables()
 def encrypt(value):
     return PREFIX + _cipher(settings.SECRET_KEY).encrypt(value.encode()).decode('ascii')
 
 
+@sensitive_variables()
 def decrypt(value):
     if not value.startswith(PREFIX):
         # TOTP secrets, recovery seeds and migrated codes from the original adapter.
         return value
-    keys = [settings.SECRET_KEY, *settings.SECRET_KEY_FALLBACKS]
-    return MultiFernet([_cipher(k) for k in keys]).decrypt(value[len(PREFIX):].encode()).decode()
+    readers = [_cipher(settings.SECRET_KEY)]
+    readers.extend(map(_cipher, settings.SECRET_KEY_FALLBACKS))
+    return MultiFernet(readers).decrypt(value[len(PREFIX):].encode()).decode()
 
 
+@sensitive_variables()
 def rewrap(value):
     """Leave current ciphertext intact so an interrupted backfill can be repeated."""
     if value.startswith(PREFIX):

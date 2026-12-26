@@ -7,8 +7,14 @@ TOTP issuer configuration.
 """
 
 from django.conf import settings
+from rest_framework.exceptions import APIException
 
 from allauth.mfa.adapter import DefaultMFAAdapter
+
+
+class MFAStorageUnavailable(APIException):
+    status_code = 503
+    default_code = 'mfa_storage_unavailable'
 
 
 class JWTAllAuthMFAAdapter(DefaultMFAAdapter):
@@ -105,5 +111,12 @@ class JWTAllAuthMFAAdapter(DefaultMFAAdapter):
         return encrypt(text)
 
     def decrypt(self, encrypted_text: str) -> str:
+        from cryptography.fernet import InvalidToken
         from jwt_allauth.mfa.encryption import decrypt
-        return decrypt(encrypted_text)
+
+        try:
+            return decrypt(encrypted_text)
+        except InvalidToken:
+            # Drop the crypto traceback before returning a controlled failure to DRF.
+            pass
+        raise MFAStorageUnavailable()

@@ -9,6 +9,7 @@ from django.contrib.auth import get_user_model
 from django.core import signing
 from django.db import transaction
 from django.utils import timezone
+from rest_framework.exceptions import PermissionDenied
 
 from uuid import uuid4
 
@@ -109,11 +110,21 @@ def delete_setup_challenge(setup_challenge_id: str) -> None:
     ).delete()
 
 
+def lock_setup_user(user_id, challenge_id):
+    """Match credential revocation's lock order and recheck permission after waiting."""
+    lock_user(user_id)
+    if challenge_id:
+        owner = get_setup_challenge_user(challenge_id)
+        if owner is None or owner.pk != user_id:
+            raise PermissionDenied()
+
+
 @transaction.atomic
-def store_setup_secret(user_id: int, secret: str) -> None:
+def store_setup_secret(user_id: int, secret: str, *, setup_challenge_id=None) -> None:
     stored = _encrypt_secret(secret)
     if len(stored) > GenericTokenModel._meta.get_field('token').max_length:
         raise ValueError('MFA adapter output exceeds the setup token field length.')
+    lock_setup_user(user_id, setup_challenge_id)
     GenericTokenModel.objects.filter(
         user_id=user_id,
         purpose=MFA_PURPOSE_SETUP_SECRET,

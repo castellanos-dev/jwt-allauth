@@ -26,6 +26,14 @@ SECRET_KEY = 'django-insecure-secret-key-for-tests'
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = True
 
+# Keep confirmation and reset links out of CI output, including expected 4xx responses.
+LOGGING = {
+    'version': 1,
+    'disable_existing_loggers': False,
+    'handlers': {'discard': {'class': 'logging.NullHandler'}},
+    'loggers': {'django.request': {'handlers': ['discard'], 'propagate': False}},
+}
+
 ALLOWED_HOSTS = []
 
 # Email verification

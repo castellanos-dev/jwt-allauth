@@ -16,6 +16,7 @@ dependency: :func:`extend_schema` below degrades to a decorator that returns wha
 given.
 """
 
+from django.conf import settings
 from rest_framework import serializers
 
 from jwt_allauth.csrf import refresh_csrf_enabled
@@ -137,6 +138,13 @@ class SessionOrChallengeResponseSerializer(SessionResponseSerializer):
     )
 
 
+def csrf_header_name():
+    name = settings.CSRF_HEADER_NAME
+    if name == 'HTTP_X_CSRFTOKEN':
+        return 'X-CSRFToken'
+    return name.removeprefix('HTTP_').replace('_', '-').title()
+
+
 def capability_parameters(cookie_name):
     """
     Declare how a capability endpoint is authorized: a cookie and a CSRF header.
@@ -166,7 +174,7 @@ def capability_parameters(cookie_name):
             ),
         ),
         OpenApiParameter(
-            name='X-CSRFToken',
+            name=csrf_header_name(),
             type=str,
             location=OpenApiParameter.HEADER,
             required=True,
@@ -203,7 +211,7 @@ social_login_schema = extend_schema(responses={200: SessionOrChallengeResponseSe
 token_refresh_schema = extend_schema(
     responses={200: SessionResponseSerializer},
     parameters=[
-        OpenApiParameter('X-CSRFToken', str, OpenApiParameter.HEADER, required=True)
+        OpenApiParameter(csrf_header_name(), str, OpenApiParameter.HEADER, required=True)
     ] if SCHEMA_ANNOTATIONS_AVAILABLE and refresh_token_as_cookie() and refresh_csrf_enabled() else [],
 )
 
