@@ -13,7 +13,7 @@ Configure these variables in the ``settings.py`` file of your project.
 
       See :doc:`email_verification`.
 
-    - ``ACCOUNT_EMAIL_VERIFICATION`` - allauth's own setting, derived from ``EMAIL_VERIFICATION`` and normally left alone. A project that declares it instead of naming the method above still has it honoured, but the two must agree: ``EMAIL_VERIFICATION`` is this library's setting and wins, and a contradictory pair is reported with a warning at startup rather than left to produce a half-applied state.
+    - ``ACCOUNT_EMAIL_VERIFICATION`` is derived from ``EMAIL_VERIFICATION``. Declaring the allauth setting alone still results in ``'none'`` with a warning, just as in 1.5.1. Use ``EMAIL_VERIFICATION = 'mandatory'`` to require mailbox confirmation. With ``EMAIL_VERIFICATION = True`` the allauth setting selects the method. A named method in ``EMAIL_VERIFICATION`` takes precedence. Run ``python manage.py check --deploy`` to flag conflicts. Changing policy does not prove ownership of previously auto-confirmed addresses.
 
     - ``PASSWORD_RESET_REQUEST_URL`` - address of the page on which a user asks for a password reset (default: ``None``). This library serves the endpoint that consumes a reset link, not the form that requests one, so the address has to come from the project. Used by the *account already exists* notice, which is the only warning the owner of an address gets when somebody signs up with it, and which tells them that resetting the password takes control of the account. Without it the notice still says so, but cannot link to the form.
 
@@ -43,6 +43,8 @@ Configure these variables in the ``settings.py`` file of your project.
 
     - ``JWT_ALLAUTH_COLLECT_USER_AGENT`` - whether to collect user agent and IP information (default: ``False``).
 
+    - ``JWT_ALLAUTH_REFRESH_TOKEN_CSRF`` (default ``False``) enables Django CSRF validation before rotating a cookie refresh token. It is independent of capability cookie checks. Install ``CsrfViewMiddleware`` and send ``X-CSRFToken`` with the current token on cookie refresh (or the header configured by ``CSRF_HEADER_NAME``). The built-in session issuers request a CSRF cookie when enabled. Custom session issuers can pass ``request=request`` to ``build_token_response``. For existing sessions, arrange a bootstrap view that calls Django's ``get_token(request)`` before switching enforcement on. Use that view to deliver the masked token if the cookie is unreadable from the frontend or CSRF uses sessions. Respect Django's origin and HTTPS checks. JSON refresh is unaffected.
+
     - ``JWT_ALLAUTH_REFRESH_TOKEN_AS_COOKIE`` - whether to send refresh tokens as HTTP-only cookies instead of in the JSON response payload (default: ``True``).
 
     - ``JWT_ALLAUTH_REFRESH_TOKEN_COOKIE_HTTP_ONLY`` - whether the refresh token cookie is HTTP-only (default: ``True``).
@@ -62,6 +64,8 @@ Configure these variables in the ``settings.py`` file of your project.
         The built-in IP resolver trusts the ``X-Forwarded-For`` header without validation. This header can be spoofed by any client. It is only reliable behind a **trusted** reverse proxy that overwrites or sanitises the header. If you are not behind such a proxy, provide a custom resolver or strip untrusted headers at the web-server level.
 
     - ``JWT_ALLAUTH_USER_ATTRIBUTES`` - dictionary mapping output claim names to dot-separated user attribute paths to include in refresh tokens (default: ``{}``). Example: ``{"organization_id": "organization.id", "area_id": "area.id"}``. The 'role' attribute is automatically included and should not be specified, and output claim names must be unique.
+
+    - ``JWT_ALLAUTH_MFA_ENCRYPT_NEW_SECRETS`` (default ``True``) controls new writes by the built-in adapter. Disable temporarily before running 1.5.1 and 1.5.2 workers together. See :doc:`mfa_totp` for backfill and key rotation.
 
     - ``JWT_ALLAUTH_MFA_TOTP_MODE`` - TOTP multi-factor authentication mode (default: ``'disabled'``). Supported values:
 
@@ -209,21 +213,33 @@ Configure these variables in the ``settings.py`` file of your project.
     .. code-block:: python
 
         REST_FRAMEWORK = {
-            'DEFAULT_THROTTLE_CLASSES': ['rest_framework.throttling.ScopedRateThrottle'],
-            'DEFAULT_THROTTLE_RATES': {'anon': '60/min', 'user': '1000/day', 'registration': '5/min'},
+            'DEFAULT_THROTTLE_RATES': {'anon': '60/min', 'user': '1000/day'},
         }
+
+        JWT_ALLAUTH_THROTTLE_RATES = {'registration': '5/min', 'login': '10/min'}
+
+    ``JWT_ALLAUTH_THROTTLE_RATES`` defaults to an empty dictionary. Each configured
+    operation adds a separate DRF throttle per authenticated user or anonymous IP.
+    Use positive rates such as ``5/min``, ``50/hour`` or ``100/day``. The available keys are
+    ``login``, ``registration``, ``invitation``, ``refresh``, ``password_reset`` (request a link),
+    ``reset_password`` (submit the new password), ``password_change``, ``set_password``,
+    ``mfa_setup``, ``mfa_activate``, ``mfa_verify`` (including recovery), ``social_login``,
+    ``social_connect``, ``social_accounts``, ``social_disconnect`` and ``social_providers``.
+    Configure a shared cache and DRF's proxy settings for your deployment. Cache
+    throttles are approximate under concurrency. Clients should handle HTTP 429.
+    When overriding DRF rates, retain both ``anon`` and ``user`` keys.
 
     Requesting a password reset is limited per target address on top of that, through
     allauth's ``ACCOUNT_RATE_LIMITS['reset_password']`` (``20/m/ip,5/m/key`` by default). The throttles above
     count per origin, which does not protect the mailbox on the receiving end. See :doc:`password_reset`.
 
     To take over completely, subclass the view: ``throttle_classes`` keeps DRF's meaning and replaces the
-    defaults, and ``extra_throttle_classes = ()`` drops what the library adds.
+    defaults. To remove both additions use the following attributes.
 
     .. code-block:: python
 
         from jwt_allauth.registration.views import RegisterView
 
         class MyRegisterView(RegisterView):
-            throttle_scope = 'registration'
+            jwt_allauth_scope = None
             extra_throttle_classes = ()  # only the throttles of the project apply

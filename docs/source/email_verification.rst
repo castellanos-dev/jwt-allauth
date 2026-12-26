@@ -54,13 +54,11 @@ Mandatory or optional
 
 .. note::
 
-    allauth's ``ACCOUNT_EMAIL_VERIFICATION`` is derived from this and is normally left alone. A
-    project that declares it instead still has it honoured — that is how ``'optional'`` was reachable
-    before ``EMAIL_VERIFICATION`` could name it — but the two must agree. They govern different
-    halves of the feature, so a contradictory pair used to produce a state nobody designed:
-    ``EMAIL_VERIFICATION = True`` with ``ACCOUNT_EMAIL_VERIFICATION = 'none'``, for instance, left
-    every address unconfirmed and never sent a link to confirm it with. Such a pair is now reconciled
-    at startup and reported with a warning.
+    Set ``EMAIL_VERIFICATION`` to the desired method. Declaring only
+    ``ACCOUNT_EMAIL_VERIFICATION`` leaves verification off and emits a warning.
+    For compatibility, ``EMAIL_VERIFICATION = True`` accepts the method from
+    ``ACCOUNT_EMAIL_VERIFICATION`` and otherwise selects ``'mandatory'``.
+    Run ``python manage.py check --deploy`` to detect conflicting settings.
 
 Gating features on the claim
 """"""""""""""""""""""""""""

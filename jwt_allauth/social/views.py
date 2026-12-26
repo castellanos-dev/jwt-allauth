@@ -81,6 +81,7 @@ class BaseSocialLoginView(ExtraThrottlesMixin, APIView):
     __doc__ = None
 
     permission_classes = (AllowAny,)
+    jwt_allauth_scope = 'social_login'
     extra_throttle_classes = (AnonRateThrottle,)
 
     @sensitive_post_parameters_m
@@ -112,13 +113,14 @@ class BaseSocialLoginView(ExtraThrottlesMixin, APIView):
             return Response(challenge, status=status.HTTP_200_OK)
 
         return build_token_response(
-            RefreshToken.for_user(user, request, email_verified=email_verified))
+            RefreshToken.for_user(user, request, email_verified=email_verified), request=request)
 
 
 class BaseSocialConnectView(ExtraThrottlesMixin, APIView):
     __doc__ = None
 
     permission_classes = (IsAuthenticated,)
+    jwt_allauth_scope = 'social_connect'
     extra_throttle_classes = (AnonRateThrottle, UserRateThrottle)
 
     @sensitive_post_parameters_m
@@ -184,6 +186,7 @@ class SocialAccountListView(ExtraThrottlesMixin, ListAPIView):
     """
 
     permission_classes = (IsAuthenticated,)
+    jwt_allauth_scope = 'social_accounts'
     extra_throttle_classes = (AnonRateThrottle, UserRateThrottle)
     serializer_class = SocialAccountSerializer
     pagination_class = None
@@ -203,6 +206,7 @@ class SocialAccountDisconnectView(ExtraThrottlesMixin, APIView):
     """
 
     permission_classes = (IsAuthenticated,)
+    jwt_allauth_scope = 'social_disconnect'
     extra_throttle_classes = (AnonRateThrottle, UserRateThrottle)
 
     def delete(self, request: Request, pk: int, *args, **kwargs) -> Response:
@@ -229,6 +233,7 @@ class SocialProviderListView(ExtraThrottlesMixin, APIView):
     """
 
     permission_classes = (AllowAny,)
+    jwt_allauth_scope = 'social_providers'
     extra_throttle_classes = (AnonRateThrottle,)
 
     def get(self, request: Request, *args, **kwargs) -> Response:

@@ -524,3 +524,38 @@ Troubleshooting
     }
 
 **Solution:** User already configured MFA. They can login and use ``/mfa/deactivate/`` (if in 'optional' mode) to reset, then re-setup.
+
+Storage, upgrades and key rotation
+----------------------------------
+
+From 1.5.2 the built-in adapter encrypts new pending TOTP secrets, active
+TOTP secrets and recovery seeds using Fernet with a separate key derived
+from Django's ``SECRET_KEY`` via HKDF. Keep the key stable across workers
+and outside database backups. Losing the key can lock users out. Existing
+plaintext and signed setup records remain readable. Subclasses that
+inherit both storage methods also use this format. Adapters overriding
+either method must handle their own migration. Unreadable encrypted data
+returns HTTP 503 on the MFA endpoints. Check the configured keys before retrying.
+
+For a rolling deployment set ``JWT_ALLAUTH_MFA_ENCRYPT_NEW_SECRETS = False``
+**before** starting the first 1.5.2 worker. Remove the setting once all
+workers have upgraded and the rollback window has closed. A 1.5.1 worker
+cannot read encrypted data. Disabling writes does not undo encryption.
+During a coordinated upgrade with no old workers the default is sufficient.
+
+Back up the database securely. Run the first command to count records,
+then the second to rewrite existing TOTP and recovery data. Run the first
+again to confirm zero remaining records. Use a maintenance window without
+concurrent MFA writes, especially on databases without row locks.
+
+.. code-block:: console
+
+    python manage.py jwt_allauth_encrypt_mfa
+    python manage.py jwt_allauth_encrypt_mfa --apply
+
+Each record commits separately. The command can resume after interruption.
+Temporary setup secrets expire normally. When rotating Django's key, make
+the old key available through ``SECRET_KEY_FALLBACKS`` on every worker,
+rewrap active factors with the new key and allow pending enrolments to
+expire before removing the old key. Coordinate JWT signing keys separately.
+Re-enrol affected users if old copies may already have been exposed.

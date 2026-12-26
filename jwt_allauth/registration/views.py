@@ -48,6 +48,7 @@ class RegisterView(ExtraThrottlesMixin, CreateAPIView):
     """
     serializer_class = RegisterSerializer
     permission_classes = register_permission_classes()
+    jwt_allauth_scope = 'registration'
     extra_throttle_classes = (AnonRateThrottle,)
     token_model = TokenModel
     jwt_token = RefreshToken
@@ -115,7 +116,7 @@ class RegisterView(ExtraThrottlesMixin, CreateAPIView):
                             status=status.HTTP_201_CREATED,
                             headers=headers)
         if token is not None and refresh_token_as_cookie():
-            set_refresh_token_cookie(response, token)
+            set_refresh_token_cookie(response, token, request=request)
         return response
 
     def perform_create(self, serializer):
@@ -174,6 +175,7 @@ class UserRegisterView(ExtraThrottlesMixin, CreateAPIView):
     # rather than hiding them -- and supersedes an unclaimed account holding it. The role
     # check bounds who may do it, not how fast, and `JWT_ALLAUTH_INVITATIONS` now routes
     # this in installations that keep their public sign-up.
+    jwt_allauth_scope = 'invitation'
     extra_throttle_classes = (UserRateThrottle,)
 
     @staticmethod

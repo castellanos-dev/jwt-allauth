@@ -4,6 +4,7 @@ from rest_framework.response import Response
 from rest_framework_simplejwt.exceptions import TokenError, InvalidToken
 from rest_framework_simplejwt.views import TokenRefreshView as DefaultTokenRefreshView
 from rest_framework.throttling import UserRateThrottle
+from jwt_allauth.csrf import enforce_refresh_csrf
 from jwt_allauth.constants import REFRESH_TOKEN_COOKIE
 from jwt_allauth.token_refresh.serializers import TokenRefreshSerializer
 from jwt_allauth.utils import (
@@ -27,6 +28,7 @@ class TokenRefreshView(ExtraThrottlesMixin, DefaultTokenRefreshView):
     is treated as a replay and closes the session.
     """
     serializer_class = TokenRefreshSerializer
+    jwt_allauth_scope = 'refresh'
     extra_throttle_classes = (UserRateThrottle,)
 
     @get_user_agent
@@ -37,6 +39,7 @@ class TokenRefreshView(ExtraThrottlesMixin, DefaultTokenRefreshView):
         if refresh_token_as_cookie():
             refresh_token = request.COOKIES.get(REFRESH_TOKEN_COOKIE)
             if refresh_token:
+                enforce_refresh_csrf(request)
                 input_data['refresh'] = refresh_token
         else:
             if 'refresh' in request.data:
@@ -59,6 +62,6 @@ class TokenRefreshView(ExtraThrottlesMixin, DefaultTokenRefreshView):
         response = Response(response_data, status=status.HTTP_200_OK)
 
         if refresh_token_as_cookie():
-            set_refresh_token_cookie(response, serializer.validated_data['refresh'])
+            set_refresh_token_cookie(response, serializer.validated_data['refresh'], request=request)
 
         return response

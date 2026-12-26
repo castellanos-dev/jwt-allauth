@@ -64,6 +64,9 @@ Authentication
    * - Cookie (HTTP-only, default)
      - ``refresh_token``
      - Refresh token read automatically from the ``refresh_token`` cookie when ``JWT_ALLAUTH_REFRESH_TOKEN_AS_COOKIE = True`` (default).
+   * - Header (opt-in)
+     - ``X-CSRFToken``
+     - Use Django's configured header if you changed ``CSRF_HEADER_NAME``. Required with cookie delivery and ``JWT_ALLAUTH_REFRESH_TOKEN_CSRF = True``. A CSRF rejection returns 403 before consuming the refresh token.
    * - Body (JSON, optional)
      - ``refresh``
      - Refresh token sent explicitly in the request body when you are not using cookies (``JWT_ALLAUTH_REFRESH_TOKEN_AS_COOKIE = False``).

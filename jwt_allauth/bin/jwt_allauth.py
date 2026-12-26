@@ -164,7 +164,9 @@ def _modify_settings(settings_path, email_config, project_module=None, rs256_ok=
         import allauth.mfa  # type: ignore  # noqa
         import allauth.mfa.totp  # type: ignore  # noqa
         import allauth.mfa.recovery_codes  # type: ignore  # noqa
-        import jwt_allauth.mfa  # type: ignore  # noqa
+        # allauth ships the MFA modules even when its extra is absent.
+        import qrcode.image.svg  # noqa: F401
+        import jwt_allauth.mfa.encryption  # noqa: F401
     except Exception:  # pragma: no cover - purely defensive
         mfa_installed = False
     else:
@@ -294,6 +296,11 @@ CACHES = {
 # signs that account in, keeping its password. Set to False to refuse instead, or to a
 # list of provider ids to allow it only for the providers you trust.
 # JWT_ALLAUTH_SOCIAL_EMAIL_LINKING = True
+
+# Optional security controls. Prepare cookie clients to send X-CSRFToken before enabling.
+# JWT_ALLAUTH_REFRESH_TOKEN_CSRF = True
+# JWT_ALLAUTH_THROTTLE_RATES = {'login': '10/min', 'registration': '5/min'}
+# JWT_ALLAUTH_ACCESS_TOKEN_SESSION_CHECK = True
 
 # User invitations
 # An admin creates the account and the invitee sets their own password. This adds the

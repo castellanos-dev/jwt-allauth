@@ -29,6 +29,7 @@ class PasswordChangeView(ExtraThrottlesMixin, GenericAPIView):
     """
     serializer_class = PasswordChangeSerializer
     permission_classes = (IsAuthenticated,)
+    jwt_allauth_scope = 'password_change'
     extra_throttle_classes = (UserRateThrottle,)
 
     @sensitive_post_parameters_m
@@ -56,5 +57,6 @@ class PasswordChangeView(ExtraThrottlesMixin, GenericAPIView):
         # after the change, rather than an exemption from the revocation.
         return build_token_response(
             RefreshToken.for_user(request.user, request),
+            request=request,
             extra_data=detail,
         )

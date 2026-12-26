@@ -39,6 +39,7 @@ from jwt_allauth.mfa.storage import (
     delete_setup_secret,
     get_login_challenge_user,
     load_setup_secret,
+    locked_setup_user,
     login_lockout_remaining,
     record_failed_login_attempt,
     store_setup_secret,
@@ -73,6 +74,7 @@ class MFASetupView(ExtraThrottlesMixin, APIView):
     until ``/mfa/activate/`` confirms a code from it.
     """
     permission_classes = [IsAuthenticatedOrHasMFASetupChallenge]
+    jwt_allauth_scope = 'mfa_setup'
     extra_throttle_classes = (AnonRateThrottle, UserRateThrottle)
 
     def post(self, request: Request) -> Response:
@@ -102,7 +104,8 @@ class MFASetupView(ExtraThrottlesMixin, APIView):
         secret = generate_totp_secret()
 
         # Store secret using MFA storage backend
-        store_setup_secret(user.id, secret)
+        challenge = request.data.get('setup_challenge_id') if hasattr(request, 'mfa_setup_user') else None
+        store_setup_secret(user.pk, secret, setup_challenge_id=challenge)
 
         # Build provisioning URI and QR code using django-allauth's adapter
         adapter = get_adapter()
@@ -126,6 +129,7 @@ class MFAActivateView(ExtraThrottlesMixin, APIView):
     """
     permission_classes = [IsAuthenticatedOrHasMFASetupChallenge]
     serializer_class = MFAActivateSerializer
+    jwt_allauth_scope = 'mfa_activate'
     extra_throttle_classes = (AnonRateThrottle, UserRateThrottle)
 
     @get_user_agent
@@ -141,23 +145,25 @@ class MFAActivateView(ExtraThrottlesMixin, APIView):
         serializer = self.serializer_class(data=request.data)
         serializer.is_valid(raise_exception=True)
 
-        # Determine user: JWT auth or MFA setup bootstrap
         if request.user and request.user.is_authenticated:
-            user = get_user_model().objects.get(id=request.user.id)
+            user_id = request.user.id
         elif hasattr(request, "mfa_setup_user"):
-            user = request.mfa_setup_user
+            user_id = request.mfa_setup_user.pk
         else:
             return Response(
                 {"detail": "Authentication credentials were not provided."},
                 status=status.HTTP_401_UNAUTHORIZED,
             )
 
-        # Retrieve secret from MFA storage backend
-        secret = load_setup_secret(user.id)
+        setup_challenge_id = serializer.validated_data.get("setup_challenge_id")
+        with locked_setup_user(user_id, setup_challenge_id) as user:
+            return self._activate(request, user, setup_challenge_id, serializer.validated_data["code"])
+
+    @staticmethod
+    def _activate(request, user, setup_challenge_id, code):
+        secret = load_setup_secret(user.pk, using=user._state.db)
         if not secret:
             return Response({"detail": "Setup not initiated."}, status=status.HTTP_400_BAD_REQUEST)
-
-        code = serializer.validated_data["code"]
 
         # Create temporary TOTP instance to validate the code
         temp_totp = TOTP.activate(user, secret)
@@ -173,7 +179,6 @@ class MFAActivateView(ExtraThrottlesMixin, APIView):
         recovery_codes = recovery.get_unused_codes()
 
         # Clean up setup_challenge if provided
-        setup_challenge_id = serializer.validated_data.get("setup_challenge_id")
         is_bootstrap = bool(setup_challenge_id)
         if setup_challenge_id:
             delete_setup_challenge(setup_challenge_id)
@@ -208,6 +213,7 @@ class MFAActivateView(ExtraThrottlesMixin, APIView):
             # Use build_token_response to respect cookie configuration
             return build_token_response(
                 refresh_token=refresh,
+                request=request,
                 extra_data={"success": True, "recovery_codes": recovery_codes},
                 http_status=status.HTTP_200_OK
             )
@@ -286,6 +292,7 @@ class MFAVerifyView(ExtraThrottlesMixin, APIView):
     like ``/login/`` does: access token in the body, refresh token as a cookie.
     """
     serializer_class = MFAVerifySerializer
+    jwt_allauth_scope = 'mfa_verify'
     extra_throttle_classes = (AnonRateThrottle,)
 
     @get_user_agent
@@ -333,7 +340,7 @@ class MFAVerifyView(ExtraThrottlesMixin, APIView):
         clear_failed_login_attempts(user.id)
 
         refresh = RefreshToken.for_user(user, request)
-        return build_token_response(refresh)
+        return build_token_response(refresh, request=request)
 
 
 class MFAVerifyRecoveryView(ExtraThrottlesMixin, APIView):
@@ -344,6 +351,7 @@ class MFAVerifyRecoveryView(ExtraThrottlesMixin, APIView):
     is spent by the request that uses it.
     """
     serializer_class = MFAVerifyRecoverySerializer
+    jwt_allauth_scope = 'mfa_verify'
     extra_throttle_classes = (AnonRateThrottle,)
 
     @get_user_agent
@@ -391,4 +399,4 @@ class MFAVerifyRecoveryView(ExtraThrottlesMixin, APIView):
         clear_failed_login_attempts(user.id)
 
         refresh = RefreshToken.for_user(user, request)
-        return build_token_response(refresh)
+        return build_token_response(refresh, request=request)

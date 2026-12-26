@@ -131,7 +131,7 @@ class VerifyEmailView(APIView, ConfirmEmailView):
             return
 
         refresh_token = RefreshToken.for_user(user, request, enabled=True)
-        set_refresh_token_cookie(response, refresh_token)
+        set_refresh_token_cookie(response, refresh_token, request=request)
 
     @staticmethod
     def _serves_invitation(token_entry) -> bool:

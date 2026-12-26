@@ -1,14 +1,16 @@
 from __future__ import annotations
 
-import logging
+import re
+from contextlib import contextmanager
 from datetime import timedelta
 from typing import NamedTuple, Optional
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core import signing
-from django.db import transaction
+from django.db import router, transaction
 from django.utils import timezone
+from rest_framework.exceptions import PermissionDenied
 
 from uuid import uuid4
 
@@ -26,8 +28,6 @@ from jwt_allauth.constants import (
 from jwt_allauth.tokens.models import GenericTokenModel
 from jwt_allauth.utils import lock_user
 
-logger = logging.getLogger(__name__)
-
 
 def get_challenge_max_attempts() -> int:
     """Failed attempts tolerated on a single login challenge. ``0`` disables the limit."""
@@ -44,45 +44,20 @@ def get_lockout_seconds() -> int:
     return int(getattr(settings, "JWT_ALLAUTH_MFA_LOCKOUT_SECONDS", MFA_LOCKOUT_SECONDS))
 
 
-def _allauth_encrypt(text: str) -> str:
-    try:
-        from allauth.mfa.adapter import get_adapter
-    except Exception:
-        return text
-    try:
-        return get_adapter().encrypt(text)
-    except Exception:
-        return text
-
-
-def _allauth_decrypt(text: str) -> str:
-    try:
-        from allauth.mfa.adapter import get_adapter
-    except Exception:
-        return text
-    try:
-        return get_adapter().decrypt(text)
-    except Exception:
-        return text
-
-
 def _encrypt_secret(plaintext: str) -> str:
-    """Encrypt a TOTP secret for storage."""
-    signed = signing.dumps(plaintext, key=settings.SECRET_KEY, salt=MFA_SALT)
-    return _allauth_encrypt(signed)
+    # Keep the signed inner value for existing custom adapters and rolling upgrades.
+    from allauth.mfa.adapter import get_adapter
+    return get_adapter().encrypt(signing.dumps(plaintext, salt=MFA_SALT))
 
 
 def _decrypt_secret(stored: str) -> str:
-    """Decrypt a TOTP secret, falling back to plaintext for backward compatibility."""
-    stored = _allauth_decrypt(stored)
+    from allauth.mfa.adapter import get_adapter
+    stored = get_adapter().decrypt(stored)
     try:
-        return signing.loads(stored, key=settings.SECRET_KEY, salt=MFA_SALT)
-    except Exception:
-        # Backward compatibility: pre-encryption secrets are stored as plaintext.
-        logger.debug("Failed to decrypt TOTP secret; assuming legacy plaintext value.")
-        if stored.startswith("gAAAAA"):
-            return ""
-        return stored
+        return signing.loads(stored, salt=MFA_SALT)
+    except signing.BadSignature:
+        # Only the historical base32 format may be unsigned.
+        return stored if re.fullmatch(r'[A-Z2-7]+=*', stored) else ''
 
 
 def _is_expired(created) -> bool:
@@ -136,21 +111,38 @@ def delete_setup_challenge(setup_challenge_id: str) -> None:
     ).delete()
 
 
-def store_setup_secret(user_id: int, secret: str) -> None:
-    GenericTokenModel.objects.filter(
-        user_id=user_id,
-        purpose=MFA_PURPOSE_SETUP_SECRET,
-    ).delete()
-    GenericTokenModel.objects.create(
-        user_id=user_id,
-        token=_encrypt_secret(secret),
-        purpose=MFA_PURPOSE_SETUP_SECRET,
-    )
+@contextmanager
+def locked_setup_user(user_id, challenge_id):
+    """Lock the account before its tokens, on the same writer as the foreign key."""
+    User = get_user_model()
+    alias = router.db_for_write(User)
+    with transaction.atomic(using=alias):
+        user = User.objects.using(alias).select_for_update().filter(pk=user_id).first()
+        if user is None:
+            raise PermissionDenied()
+        if challenge_id:
+            # Permission was checked before waiting. A credential change may have revoked it.
+            challenge = GenericTokenModel.objects.using(alias).filter(
+                user_id=user_id, token=challenge_id, purpose=MFA_PURPOSE_SETUP_CHALLENGE,
+            ).order_by('-created').first()
+            if challenge is None or _is_expired(challenge.created):
+                raise PermissionDenied()
+        yield user
 
 
-def load_setup_secret(user_id: int) -> Optional[str]:
+def store_setup_secret(user_id: int, secret: str, *, setup_challenge_id=None) -> None:
+    stored = _encrypt_secret(secret)
+    if len(stored) > GenericTokenModel._meta.get_field('token').max_length:
+        raise ValueError('MFA adapter output exceeds the setup token field length.')
+    with locked_setup_user(user_id, setup_challenge_id) as user:
+        records = GenericTokenModel.objects.using(user._state.db)
+        records.filter(user_id=user_id, purpose=MFA_PURPOSE_SETUP_SECRET).delete()
+        records.create(user_id=user_id, token=stored, purpose=MFA_PURPOSE_SETUP_SECRET)
+
+
+def load_setup_secret(user_id: int, *, using=None) -> Optional[str]:
     try:
-        token_obj = GenericTokenModel.objects.filter(
+        token_obj = GenericTokenModel.objects.using(using).filter(
             user_id=user_id,
             purpose=MFA_PURPOSE_SETUP_SECRET,
         ).latest("created")

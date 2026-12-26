@@ -30,7 +30,7 @@ class JWTAllauthAppConfig(AppConfig):
         ``'mandatory'`` and ``False`` means ``'none'``.
 
         allauth's ``ACCOUNT_EMAIL_VERIFICATION`` is derived from it, and a project may
-        still declare it instead: that is how ``'optional'`` was reachable before
+        still declare it alongside an explicit True: that is how ``'optional'`` was reachable before
         ``EMAIL_VERIFICATION`` could name it, and it keeps working. What it cannot do is
         contradict a method spelled out here.
 
@@ -52,6 +52,7 @@ class JWTAllauthAppConfig(AppConfig):
                 a verification method.
         """
         configured = getattr(settings, 'EMAIL_VERIFICATION', False)
+        omitted = not hasattr(settings, 'EMAIL_VERIFICATION')
         declared = getattr(settings, 'ACCOUNT_EMAIL_VERIFICATION', None)
         if declared is not None:
             declared = str(declared).lower()
@@ -79,9 +80,10 @@ class JWTAllauthAppConfig(AppConfig):
             # effect, so honouring it now would turn verification on under a deployment
             # that has been running without it.
             if declared is not None and declared != NONE:
+                state = 'absent' if omitted else 'False'
                 warnings.warn(
                     f"jwt-allauth: ACCOUNT_EMAIL_VERIFICATION = {declared!r} is ignored while "
-                    f"EMAIL_VERIFICATION is False -- addresses are confirmed at sign-up and no "
+                    f"EMAIL_VERIFICATION is {state} -- addresses are confirmed at sign-up and no "
                     f"confirmation link is sent. Set EMAIL_VERIFICATION = {declared!r} to get "
                     f"the verification you asked for.",
                     stacklevel=2,
@@ -181,7 +183,12 @@ class JWTAllauthAppConfig(AppConfig):
         # Both settings end up saying the same thing: a boolean EMAIL_VERIFICATION for
         # everything that only asks whether the feature is on -- the confirmation URL,
         # the auto-confirmation at sign-up -- and the method itself in allauth's setting.
+        declared = getattr(settings, 'ACCOUNT_EMAIL_VERIFICATION', None)
+        requested = getattr(settings, 'EMAIL_VERIFICATION', False)
         verification_method = self._resolve_email_verification(settings)
+        self.verification_conflict = (
+            declared is not None and str(declared).lower() != verification_method
+        ) or (requested is True and verification_method == NONE)
         settings.ACCOUNT_EMAIL_VERIFICATION = verification_method
         settings.EMAIL_VERIFICATION = verification_method != NONE
 
@@ -215,12 +222,13 @@ class JWTAllauthAppConfig(AppConfig):
 
     def _default_simplejwt(self, settings):
         """Fill in ``SIMPLE_JWT``, key by key, so a partial declaration still works."""
+        configured = getattr(settings, 'SIMPLE_JWT', {})
         simple_jwt_settings = {
             "BLACKLIST_AFTER_ROTATION": False,
             "UPDATE_LAST_LOGIN": True,
 
             "ALGORITHM": "HS256",
-            "SIGNING_KEY": self._get_signing_key(settings),
+            "SIGNING_KEY": configured['SIGNING_KEY'] if 'SIGNING_KEY' in configured else self._get_signing_key(settings),
             "VERIFYING_KEY": "",
             "AUDIENCE": None,
             "ISSUER": None,
