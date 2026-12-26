@@ -309,3 +309,64 @@ def check_upstream_versions(app_configs, **kwargs):
             )
         )
     return messages
+
+
+@register(Tags.security)
+def check_endpoint_rates(app_configs, **kwargs):
+    import re
+    from jwt_allauth.throttling import ENDPOINT_SCOPES
+
+    rates = getattr(settings, 'JWT_ALLAUTH_THROTTLE_RATES', {})
+    if not isinstance(rates, dict):
+        return [Error('JWT_ALLAUTH_THROTTLE_RATES must be a dictionary.', id='jwt_allauth.E002')]
+    return [
+        Error(f'Invalid JWT_ALLAUTH_THROTTLE_RATES entry for {scope!r}.',
+              hint="Use a documented scope and a positive DRF rate such as '5/min'.", id='jwt_allauth.E002')
+        for scope, rate in rates.items()
+        if scope not in ENDPOINT_SCOPES or not isinstance(rate, str)
+        or not re.fullmatch(r'[1-9][0-9]*/(s|sec|seconds?|m|min|minutes?|h|hours?|d|days?)', rate)
+    ]
+
+
+@register(Tags.security, deploy=True)
+def check_auth_deployment(app_configs, **kwargs):
+    """Report security choices without changing an existing installation's policy."""
+    from rest_framework.settings import api_settings
+    from rest_framework_simplejwt.authentication import JWTAuthentication
+    from jwt_allauth.authentication import SessionRevocationMixin, session_check_enabled
+    from jwt_allauth.csrf import refresh_csrf_enabled
+    from jwt_allauth.utils import refresh_token_as_cookie
+
+    messages = []
+    if refresh_token_as_cookie():
+        if not refresh_csrf_enabled():
+            messages.append(Warning(
+                'Cookie refresh has no CSRF check.',
+                hint='Prepare clients to send the CSRF token before enabling JWT_ALLAUTH_REFRESH_TOKEN_CSRF.',
+                id='jwt_allauth.W006'))
+        elif 'django.middleware.csrf.CsrfViewMiddleware' not in settings.MIDDLEWARE:
+            messages.append(Warning(
+                'Refresh CSRF is enabled without CsrfViewMiddleware. Ensure clients can obtain a token.',
+                id='jwt_allauth.W007'))
+    rates = api_settings.DEFAULT_THROTTLE_RATES
+    endpoints = getattr(settings, 'JWT_ALLAUTH_THROTTLE_RATES', {})
+    if isinstance(endpoints, dict) and not rates.get('anon') and not endpoints.get('login'):
+        messages.append(Warning(
+            'No anonymous or login rate is configured. Verify custom or upstream limits.',
+            id='jwt_allauth.W008'))
+    if session_check_enabled() and any(
+        issubclass(cls, JWTAuthentication) and not issubclass(cls, SessionRevocationMixin)
+        for cls in api_settings.DEFAULT_AUTHENTICATION_CLASSES
+    ):
+        messages.append(Warning(
+            'A default JWT authentication class may skip the requested session check.',
+            hint='Use JWTAllAuthAuthentication, JWTAllAuthDBAuthentication or verify custom session checks.',
+            id='jwt_allauth.W009'))
+    if apps.is_installed('allauth.mfa') and not getattr(settings, 'JWT_ALLAUTH_MFA_ENCRYPT_NEW_SECRETS', True):
+        messages.append(Warning('MFA encrypted writes are disabled. Finish the rollout.', id='jwt_allauth.W010'))
+    if apps.get_app_config('jwt_allauth').verification_conflict:
+        messages.append(Warning(
+            'Conflicting e-mail settings. Check the effective ACCOUNT_EMAIL_VERIFICATION before deployment.',
+            hint="Declare EMAIL_VERIFICATION alone. Use 'mandatory' for proof of mailbox ownership.",
+            id='jwt_allauth.W011'))
+    return messages

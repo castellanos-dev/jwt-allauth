@@ -24,6 +24,7 @@ class LoginView(ExtraThrottlesMixin, TokenObtainPairView):
     the ``/mfa/`` endpoints.
     """
     serializer_class = LoginSerializer
+    jwt_allauth_scope = 'login'
     extra_throttle_classes = (AnonRateThrottle,)
 
     @sensitive_post_parameters_m
@@ -61,5 +62,6 @@ class LoginView(ExtraThrottlesMixin, TokenObtainPairView):
 
         return build_token_response(
             refresh_token=serializer.validated_data['refresh'],
+            request=request,
             access_token=serializer.validated_data['access']
         )

@@ -22,6 +22,26 @@ DRF's semantics are untouched for projects that want full control: overriding
 """
 
 
+from django.conf import settings
+from rest_framework.throttling import UserRateThrottle
+
+
+ENDPOINT_SCOPES = frozenset({
+    'login', 'registration', 'invitation', 'refresh', 'password_reset', 'password_change',
+    'reset_password', 'set_password', 'mfa_setup', 'mfa_activate', 'mfa_verify', 'social_login',
+    'social_connect', 'social_accounts', 'social_disconnect', 'social_providers',
+})
+
+
+class EndpointThrottle(UserRateThrottle):
+    """Apply a separate DRF budget per operation and authenticated user or anonymous IP."""
+
+    def __init__(self, scope, rate):
+        self.scope = 'jwt_allauth_' + scope
+        self.rate = rate
+        super().__init__()
+
+
 class ExtraThrottlesMixin:
     # The explanation lives in the module docstring above rather than here. Schema
     # generators describe an endpoint with the first docstring they find along the MRO,
@@ -31,6 +51,7 @@ class ExtraThrottlesMixin:
     __doc__ = None
 
     extra_throttle_classes = ()
+    jwt_allauth_scope = None
 
     def get_throttles(self):
         """
@@ -48,4 +69,7 @@ class ExtraThrottlesMixin:
             for throttle_class in self.extra_throttle_classes
             if throttle_class not in configured
         )
+        rate = getattr(settings, 'JWT_ALLAUTH_THROTTLE_RATES', {}).get(self.jwt_allauth_scope)
+        if rate is not None:
+            throttles.append(EndpointThrottle(self.jwt_allauth_scope, rate))
         return throttles

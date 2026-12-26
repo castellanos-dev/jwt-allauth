@@ -7,8 +7,14 @@ TOTP issuer configuration.
 """
 
 from django.conf import settings
+from rest_framework.exceptions import APIException
 
 from allauth.mfa.adapter import DefaultMFAAdapter
+
+
+class MFAStorageUnavailable(APIException):
+    status_code = 503
+    default_code = 'mfa_storage_unavailable'
 
 
 class JWTAllAuthMFAAdapter(DefaultMFAAdapter):
@@ -96,3 +102,21 @@ class JWTAllAuthMFAAdapter(DefaultMFAAdapter):
         if not issuer:
             issuer = self._get_site_name()
         return issuer
+
+    def encrypt(self, text: str) -> str:
+        """Old workers can only read legacy values during a staged rollout."""
+        if not getattr(settings, 'JWT_ALLAUTH_MFA_ENCRYPT_NEW_SECRETS', True):
+            return text
+        from jwt_allauth.mfa.encryption import encrypt
+        return encrypt(text)
+
+    def decrypt(self, encrypted_text: str) -> str:
+        from cryptography.fernet import InvalidToken
+        from jwt_allauth.mfa.encryption import decrypt
+
+        try:
+            return decrypt(encrypted_text)
+        except InvalidToken:
+            # Drop the crypto traceback before returning a controlled failure to DRF.
+            pass
+        raise MFAStorageUnavailable()
