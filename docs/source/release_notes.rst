@@ -8,6 +8,8 @@ Unreleased
 
 - Existing clients retain the 1.5.1 request and response formats. No model
   migration is required. The MFA extra now declares ``cryptography`` directly.
+  New projects generated without the optional QR and encryption dependencies
+  leave MFA disabled. Existing MFA projects should install the ``mfa`` extra.
 - The built-in MFA adapter encrypts new secrets and refuses to store a
   plaintext replacement if encryption fails. Older records remain readable.
   **Before a rolling deployment** see :doc:`mfa_totp` for mixed workers,

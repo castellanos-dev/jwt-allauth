@@ -7,6 +7,7 @@ IS_PROD = False
 IS_TEST = 'test' in sys.argv or 'test_coverage' in sys.argv
 
 DATABASES = {
+    'accounts': {'ENGINE': 'django.db.backends.sqlite3', 'NAME': ':memory:'},
     'default': {
         'ENGINE': 'django.db.backends.sqlite3',
         'NAME': ':memory:',

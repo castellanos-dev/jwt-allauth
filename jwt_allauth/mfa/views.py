@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from django.contrib.auth import get_user_model
-from django.db import transaction
 from django.utils.translation import gettext_lazy as _
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
@@ -40,7 +39,7 @@ from jwt_allauth.mfa.storage import (
     delete_setup_secret,
     get_login_challenge_user,
     load_setup_secret,
-    lock_setup_user,
+    locked_setup_user,
     login_lockout_remaining,
     record_failed_login_attempt,
     store_setup_secret,
@@ -134,7 +133,6 @@ class MFAActivateView(ExtraThrottlesMixin, APIView):
     extra_throttle_classes = (AnonRateThrottle, UserRateThrottle)
 
     @get_user_agent
-    @transaction.atomic
     def post(self, request: Request) -> Response:
         if get_mfa_totp_mode() == MFA_TOTP_DISABLED:
             return Response(
@@ -147,11 +145,10 @@ class MFAActivateView(ExtraThrottlesMixin, APIView):
         serializer = self.serializer_class(data=request.data)
         serializer.is_valid(raise_exception=True)
 
-        # Determine user: JWT auth or MFA setup bootstrap
         if request.user and request.user.is_authenticated:
-            user = get_user_model().objects.get(id=request.user.id)
+            user_id = request.user.id
         elif hasattr(request, "mfa_setup_user"):
-            user = request.mfa_setup_user
+            user_id = request.mfa_setup_user.pk
         else:
             return Response(
                 {"detail": "Authentication credentials were not provided."},
@@ -159,13 +156,14 @@ class MFAActivateView(ExtraThrottlesMixin, APIView):
             )
 
         setup_challenge_id = serializer.validated_data.get("setup_challenge_id")
-        lock_setup_user(user.pk, setup_challenge_id)
-        # Retrieve secret from MFA storage backend
-        secret = load_setup_secret(user.id)
+        with locked_setup_user(user_id, setup_challenge_id) as user:
+            return self._activate(request, user, setup_challenge_id, serializer.validated_data["code"])
+
+    @staticmethod
+    def _activate(request, user, setup_challenge_id, code):
+        secret = load_setup_secret(user.pk, using=user._state.db)
         if not secret:
             return Response({"detail": "Setup not initiated."}, status=status.HTTP_400_BAD_REQUEST)
-
-        code = serializer.validated_data["code"]
 
         # Create temporary TOTP instance to validate the code
         temp_totp = TOTP.activate(user, secret)

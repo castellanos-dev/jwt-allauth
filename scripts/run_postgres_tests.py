@@ -19,6 +19,10 @@ def main():
         'PORT': os.environ['PGPORT'], 'PASSWORD': os.environ['POSTGRES_PASSWORD'],
         'TEST': {'NAME': 'test_jwt_allauth_' + str(os.getpid())},
     }}
+    runtests.settings.DATABASES['accounts'] = {
+        **runtests.settings.DATABASES['default'],
+        'TEST': {'NAME': 'test_jwt_accounts_' + str(os.getpid())},
+    }
     with tempfile.TemporaryDirectory() as directory:
         package = Path(directory) / 'consumer_migrations'
         package.mkdir()

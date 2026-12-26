@@ -44,6 +44,7 @@ jobs:
         working-directory: myproject
         run: |
           python manage.py check
+          python manage.py shell -c "from django.apps import apps; assert not apps.is_installed('allauth.mfa')"
 
       - name: Runserver smoke test
         working-directory: myproject

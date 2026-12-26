@@ -164,7 +164,9 @@ def _modify_settings(settings_path, email_config, project_module=None, rs256_ok=
         import allauth.mfa  # type: ignore  # noqa
         import allauth.mfa.totp  # type: ignore  # noqa
         import allauth.mfa.recovery_codes  # type: ignore  # noqa
-        import jwt_allauth.mfa  # type: ignore  # noqa
+        # allauth ships the MFA modules even when its extra is absent.
+        import qrcode.image.svg  # noqa: F401
+        import jwt_allauth.mfa.encryption  # noqa: F401
     except Exception:  # pragma: no cover - purely defensive
         mfa_installed = False
     else:

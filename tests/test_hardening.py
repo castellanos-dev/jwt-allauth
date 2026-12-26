@@ -7,7 +7,7 @@ from allauth.mfa.totp.internal.auth import TOTP
 from django.conf import settings
 from django.core import signing
 from django.core.management import call_command
-from django.test import Client, override_settings
+from django.test import Client, TransactionTestCase, override_settings
 from django.urls import reverse
 
 from jwt_allauth.constants import MFA_SALT, REFRESH_TOKEN_COOKIE
@@ -268,3 +268,34 @@ class MFATransactionTests(TestsMixin):
         self.assertNotIn(settings.SECRET_KEY.encode(), response.content)
         row.refresh_from_db()
         self.assertEqual(row.token, 'ja1:invalid')
+
+
+class AccountsRouter:
+    def db_for_read(self, model, **hints):
+        return 'accounts'
+
+    def db_for_write(self, model, **hints):
+        return 'accounts'
+
+
+class RoutedMFASetupTests(TransactionTestCase):
+    databases = {'default', 'accounts'}
+
+    @override_settings(DATABASE_ROUTERS=[AccountsRouter()])
+    def test_enrolment_and_backfill_use_the_accounts_database(self):
+        from allauth.mfa.models import Authenticator
+        from django.contrib.auth import get_user_model
+        from jwt_allauth.mfa.storage import create_setup_challenge
+
+        user = get_user_model().objects.create_user(username='routed')
+        data = {'setup_challenge_id': create_setup_challenge(user.pk)}
+        with override_settings(JWT_ALLAUTH_MFA_ENCRYPT_NEW_SECRETS=False):
+            self.assertEqual(self.client.post(reverse('jwt_allauth_mfa_setup'), data).status_code, 200)
+            data['code'] = '123456'
+            with patch.object(TOTP, 'validate_code', return_value=True):
+                response = self.client.post(reverse('jwt_allauth_mfa_activate'), data)
+            self.assertEqual(response.status_code, 200)
+        call_command('jwt_allauth_encrypt_mfa', '--apply', stdout=StringIO())
+        row = Authenticator.objects.using('accounts').get(type=Authenticator.Type.TOTP)
+        self.assertTrue(row.data['secret'].startswith('ja1:'))
+        self.assertFalse(Authenticator.objects.using('default').exists())

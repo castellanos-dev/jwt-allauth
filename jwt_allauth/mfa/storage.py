@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 import re
+from contextlib import contextmanager
 from datetime import timedelta
 from typing import NamedTuple, Optional
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core import signing
-from django.db import transaction
+from django.db import router, transaction
 from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied
 
@@ -110,35 +111,38 @@ def delete_setup_challenge(setup_challenge_id: str) -> None:
     ).delete()
 
 
-def lock_setup_user(user_id, challenge_id):
-    """Match credential revocation's lock order and recheck permission after waiting."""
-    lock_user(user_id)
-    if challenge_id:
-        owner = get_setup_challenge_user(challenge_id)
-        if owner is None or owner.pk != user_id:
+@contextmanager
+def locked_setup_user(user_id, challenge_id):
+    """Lock the account before its tokens, on the same writer as the foreign key."""
+    User = get_user_model()
+    alias = router.db_for_write(User)
+    with transaction.atomic(using=alias):
+        user = User.objects.using(alias).select_for_update().filter(pk=user_id).first()
+        if user is None:
             raise PermissionDenied()
+        if challenge_id:
+            # Permission was checked before waiting. A credential change may have revoked it.
+            challenge = GenericTokenModel.objects.using(alias).filter(
+                user_id=user_id, token=challenge_id, purpose=MFA_PURPOSE_SETUP_CHALLENGE,
+            ).order_by('-created').first()
+            if challenge is None or _is_expired(challenge.created):
+                raise PermissionDenied()
+        yield user
 
 
-@transaction.atomic
 def store_setup_secret(user_id: int, secret: str, *, setup_challenge_id=None) -> None:
     stored = _encrypt_secret(secret)
     if len(stored) > GenericTokenModel._meta.get_field('token').max_length:
         raise ValueError('MFA adapter output exceeds the setup token field length.')
-    lock_setup_user(user_id, setup_challenge_id)
-    GenericTokenModel.objects.filter(
-        user_id=user_id,
-        purpose=MFA_PURPOSE_SETUP_SECRET,
-    ).delete()
-    GenericTokenModel.objects.create(
-        user_id=user_id,
-        token=stored,
-        purpose=MFA_PURPOSE_SETUP_SECRET,
-    )
+    with locked_setup_user(user_id, setup_challenge_id) as user:
+        records = GenericTokenModel.objects.using(user._state.db)
+        records.filter(user_id=user_id, purpose=MFA_PURPOSE_SETUP_SECRET).delete()
+        records.create(user_id=user_id, token=stored, purpose=MFA_PURPOSE_SETUP_SECRET)
 
 
-def load_setup_secret(user_id: int) -> Optional[str]:
+def load_setup_secret(user_id: int, *, using=None) -> Optional[str]:
     try:
-        token_obj = GenericTokenModel.objects.filter(
+        token_obj = GenericTokenModel.objects.using(using).filter(
             user_id=user_id,
             purpose=MFA_PURPOSE_SETUP_SECRET,
         ).latest("created")
